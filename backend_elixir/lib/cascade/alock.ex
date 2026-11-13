@@ -7,12 +7,20 @@ defmodule Cascade.Alock do
   def ensure(vault),
     do: GenServer.call(__MODULE__, {:endpoint, vault.id, vault.root_path}, 15_000)
 
-  def forward(vault, user_id, operation, body) do
-    with {:ok, endpoint} <-
+  @doc "True when `username` can be the recorded person of a write (the daemon prefixes it to every author)."
+  def attributable?(username),
+    do: is_binary(username) and Regex.match?(~r/\A[\x21-\x7e]{1,32}\z/, username)
+
+  # The daemon puts `username` in front of every author it records (`--attribute-user`).
+  # It comes from the server's session; a client header is never forwarded.
+  def forward(vault, user_id, username, operation, body) do
+    with true <- attributable?(username) || {:error, :username_required},
+         {:ok, endpoint} <-
            GenServer.call(__MODULE__, {:endpoint, vault.id, vault.root_path}, 15_000) do
       headers = [
         {~c"authorization", String.to_charlist(endpoint.authorization)},
-        {~c"x-alock-namespace", String.to_charlist("#{vault.id}:#{user_id}")}
+        {~c"x-alock-namespace", String.to_charlist("#{vault.id}:#{user_id}")},
+        {~c"x-alock-user", String.to_charlist(username)}
       ]
 
       case :httpc.request(
@@ -121,6 +129,7 @@ defmodule Cascade.Alock do
               "127.0.0.1:0",
               "--header-file",
               header,
+              "--attribute-user",
               "--control-stdin",
               "--events-stdout"
             ]

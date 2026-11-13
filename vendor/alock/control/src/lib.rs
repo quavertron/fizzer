@@ -148,6 +148,23 @@ fn text(req: *const Value, key: &str, limit: usize) -> Result<String> {
     }
     String::from_utf8(data).map_err(|_| (400, "Invalid UTF-8 field".into()))
 }
+/// Recorded author: `<user>/<rest>`, where `<rest>` is the client's author with any
+/// leading `<something>/` removed, cut from the end to the 32-byte author limit.
+/// The username comes from the server's session; the client only chooses `<rest>`.
+fn attributed_author(user: &str, client: &str) -> String {
+    let rest = client.split_once('/').map_or(client, |(_, rest)| rest);
+    let mut author = if rest.is_empty() {
+        user.to_owned()
+    } else {
+        format!("{user}/{rest}")
+    };
+    let mut end = author.len().min(32);
+    while !author.is_char_boundary(end) {
+        end -= 1;
+    }
+    author.truncate(end);
+    author
+}
 fn ok() -> Message {
     let mut m = Message::new();
     m.number("ok", 1);
@@ -765,5 +782,24 @@ mod tests {
         assert_eq!((r.start, r.length), (7, 0));
         assert!(range(b"one\n", 3, 3).is_err());
         assert_eq!(range(b"", 1, 1).unwrap().length, 0);
+    }
+    #[test]
+    fn author_is_prefixed_with_the_login() {
+        assert_eq!(attributed_author("paulo", "fred/x"), "paulo/x");
+        assert_eq!(attributed_author("paulo", "paulo/stafford"), "paulo/stafford");
+        assert_eq!(attributed_author("paulo", "a/b/c"), "paulo/b/c");
+        assert_eq!(attributed_author("paulo", "stafford"), "paulo/stafford");
+        assert_eq!(attributed_author("paulo", "fred/"), "paulo");
+    }
+    #[test]
+    fn author_is_cut_to_32_bytes_from_the_end_of_the_rest() {
+        let long = "x".repeat(60);
+        let author = attributed_author("paulo", &format!("fred/{long}"));
+        assert_eq!(author.len(), 32);
+        assert!(author.starts_with("paulo/xxxx"));
+        assert_eq!(attributed_author(&"u".repeat(32), "fred/x"), "u".repeat(32));
+        // never splits a multi-byte character
+        let author = attributed_author("paulo", &format!("fred/{}", "é".repeat(20)));
+        assert!(author.len() <= 32 && author.starts_with("paulo/é"));
     }
 }

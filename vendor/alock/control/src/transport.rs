@@ -139,6 +139,18 @@ fn checked(m: Message) -> Result<Message> {
         ))
     }
 }
+// Behind Fizzer's HTTP boundary the logged-in username (X-Alock-User, set by the
+// server, never by the client) is put in front of every recorded author.
+fn attribute(req: &mut Message, user: &str) -> Result<()> {
+    if user.is_empty() {
+        return err(403, "Authenticated username required");
+    }
+    let client = text(req.0, "author", 32)?;
+    if !client.is_empty() {
+        req.text("author", &attributed_author(user, &client));
+    }
+    Ok(())
+}
 fn scoped(req: &mut Message, root: &str, session: &str, remote: bool) -> Result<()> {
     req.text("session", session);
     req.number("remote", remote as u64);
@@ -481,6 +493,7 @@ fn http_serve(args: &[String]) -> Result<()> {
     if args.iter().any(|arg| arg == "--events-stdout") {
         watch_activity(root.clone());
     }
+    let attribute_user = args.iter().any(|arg| arg == "--attribute-user");
     while unsafe { account_stopped() } == 0 {
         if args.iter().any(|arg| arg == "--control-stdin") && unsafe { account_control() } == 2 {
             break;
@@ -528,6 +541,15 @@ fn http_serve(args: &[String]) -> Result<()> {
             if text(req.0, "operation", 32)? != operation {
                 return err(400, "Operation does not match endpoint");
             }
+            if attribute_user {
+                let user = request
+                    .headers()
+                    .iter()
+                    .find(|h| h.field.equiv("X-Alock-User"))
+                    .map(|h| h.value.as_str())
+                    .unwrap_or("");
+                attribute(&mut req, user)?;
+            }
             let session = text(req.0, "session", 95)?;
             let scoped_session = hash(format!("{namespace}\0{session}").as_bytes());
             scoped(&mut req, &root, &scoped_session, true)?;
@@ -547,7 +569,7 @@ fn http_serve(args: &[String]) -> Result<()> {
 fn cli(args: &[String]) -> Result<()> {
     let operation = args.get(2).map(String::as_str).unwrap_or("");
     if operation == "--help" || operation.is_empty() {
-        println!("alock account serve --root DIR --user USER --socket SOCKET [--remote-url URL --header-file FILE]\nalock account http-serve --root DIR --listen ADDRESS --header-file FILE\nalock account stage --socket SOCKET --path FILE --author NAME [--lines START-END] [--persistent SECONDS] [--base FILE | --sha256 HASH]\nalock account commit --socket SOCKET --ticket TICKET --file PROPOSAL --author NAME\nalock account conclude --socket SOCKET\nalock account release --socket SOCKET --ticket TICKET");
+        println!("alock account serve --root DIR --user USER --socket SOCKET [--remote-url URL --header-file FILE]\nalock account http-serve --root DIR --listen ADDRESS --header-file FILE [--attribute-user]\nalock account stage --socket SOCKET --path FILE --author NAME [--lines START-END] [--persistent SECONDS] [--base FILE | --sha256 HASH]\nalock account commit --socket SOCKET --ticket TICKET --file PROPOSAL --author NAME\nalock account conclude --socket SOCKET\nalock account release --socket SOCKET --ticket TICKET");
         return Ok(());
     }
     if operation == "serve" {

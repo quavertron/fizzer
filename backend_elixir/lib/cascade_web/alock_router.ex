@@ -32,7 +32,9 @@ defmodule CascadeWeb.AlockRouter do
               {:ok, body, conn} ->
                 vault = Store.get_vault(id, conn.assigns.current_user.id)
 
-                case Cascade.Alock.forward(vault, conn.assigns.current_user.id, operation, body) do
+                user = conn.assigns.current_user
+
+                case Cascade.Alock.forward(vault, user.id, user.username, operation, body) do
                   {:ok, status, response} ->
                     if operation in ["commit", "conclude"] and status == 200 do
                       Cascade.Realtime.Events.vault_event(id, "vault:filesChanged", %{vaultId: id})
@@ -41,6 +43,9 @@ defmodule CascadeWeb.AlockRouter do
                     conn
                     |> put_resp_content_type("application/vnd.dtob")
                     |> send_resp(status, response)
+
+                  {:error, :username_required} ->
+                    JSON.send(conn, 403, %{error: "Authenticated username required"})
 
                   {:error, _} ->
                     JSON.send(conn, 502, %{
