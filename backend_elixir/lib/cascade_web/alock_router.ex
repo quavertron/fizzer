@@ -17,7 +17,7 @@ defmodule CascadeWeb.AlockRouter do
     case Auth.require(conn, access: :user, mutation_gate: gate) do
       {:ok, conn} ->
         cond do
-          operation not in ~w(lock commit conclude heartbeat release activity) ->
+          operation not in ~w(lock commit delete conclude heartbeat release activity) ->
             JSON.send(conn, 404, %{error: "Unknown alock operation"})
 
           get_req_header(conn, "content-type") != ["application/vnd.dtob"] ->
@@ -36,7 +36,7 @@ defmodule CascadeWeb.AlockRouter do
 
                 case Cascade.Alock.forward(vault, user.id, user.username, operation, body) do
                   {:ok, status, response} ->
-                    if operation in ["commit", "conclude"] and status == 200 do
+                    if operation in ["commit", "delete", "conclude"] and status == 200 do
                       Cascade.Realtime.Events.vault_event(id, "vault:filesChanged", %{vaultId: id})
                     end
 

@@ -29,7 +29,7 @@ defmodule CascadeWeb.AlockRouterTest do
     {:ok, vault: vault}
   end
 
-  defp request(vault, user, access \\ :user, extra_headers \\ []) do
+  defp request(vault, user, access \\ :user, extra_headers \\ [], operation \\ "lock") do
     identity = %{
       id: user,
       username:
@@ -43,7 +43,7 @@ defmodule CascadeWeb.AlockRouterTest do
 
     token = if access == :agent, do: Token.sign_agent(identity), else: Token.sign_user(identity)
 
-    conn(:post, "/api/vaults/#{vault.id}/alock/lock", "invalid-dtob")
+    conn(:post, "/api/vaults/#{vault.id}/alock/#{operation}", "invalid-dtob")
     |> put_req_header("authorization", "Bearer " <> token)
     |> put_req_header("content-type", "application/vnd.dtob")
     |> then(fn conn ->
@@ -105,6 +105,17 @@ defmodule CascadeWeb.AlockRouterTest do
            ]
 
     assert {"x-alock-namespace", "#{vault.id}:#{@owner}"} in headers
+  end
+
+  test "delete is forwarded to the daemon like the other write operations, and only for writers", %{
+    vault: vault
+  } do
+    stub_daemon(vault)
+    assert request(vault, @owner, :user, [], "delete").status == 200
+    assert_receive {:daemon_request, data}
+    assert data =~ "POST /delete"
+    assert request(vault, @other, :user, [], "delete").status == 403
+    assert request(vault, @owner, :user, [], "remove").status == 404
   end
 
   test "an account without a usable username is refused before anything is forwarded", %{

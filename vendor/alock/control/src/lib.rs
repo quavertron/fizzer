@@ -482,6 +482,72 @@ impl Controller {
         result.number("length", p.range.length);
         result
     }
+    // Delete the file a ticket holds a whole-file lock on. Like a commit, it is decided against the content the lock was taken at:
+    // the file must still be exactly that, so a file someone changed since it was read is refused and nothing is removed. No merge.
+    fn delete(&mut self, ticket: &str, session: &str, author: &str, lt: *mut Locks) -> Result<Message> {
+        let p = &self.proposals[ticket];
+        let path = p.path.clone();
+        let (lock, range, exists) = (p.lock, p.range, p.exists);
+        let current = read(&path)?;
+        if !exists || !current.exists {
+            return err(404, "File does not exist");
+        }
+        if live(lt, lock).is_none() {
+            return err(409, "Lock expired; take the lock again");
+        }
+        if range.start != 0 || range.length as usize != p.base.len() {
+            return err(400, "Delete requires a lock on the whole file");
+        }
+        if hash(&current.data) != hash(&p.base) {
+            return err(409, "Content SHA-256 differs from authoritative master");
+        }
+        // Another session's earlier edit is recorded before this one, so history stays in order.
+        if self.files.get(&path).is_some_and(|f| f.pending.is_some()) {
+            self.checkpoint(&path, &current.data)?;
+        }
+        if std::fs::remove_file(&path).is_err() {
+            return err(500, "Cannot delete master");
+        }
+        let mut error = [0 as c_char; 512];
+        let failed = unsafe {
+            history_record_account(
+                c(&path).as_ptr(),
+                c(author).as_ptr(),
+                c("delete").as_ptr(),
+                current.data.as_ptr(),
+                current.data.len(),
+                std::ptr::NonNull::<u8>::dangling().as_ptr(),
+                0,
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        unsafe {
+            account_notify(
+                c(&path).as_ptr(),
+                c(session).as_ptr(),
+                1,
+                range.line_end,
+                c(author).as_ptr(),
+                current.data.as_ptr(),
+                current.data.len(),
+                std::ptr::NonNull::<u8>::dangling().as_ptr(),
+                0,
+            );
+            account_unlock(lt, lock);
+        }
+        self.proposals.remove(ticket);
+        let mut result = ok();
+        result.number("deleted", 1);
+        if failed != 0 {
+            result.text(
+                "historyError",
+                &unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy(),
+            );
+            result.number("committed", 1);
+        }
+        Ok(result)
+    }
     fn request(&mut self, req: *const Value, lt: *mut Locks) -> Result<Message> {
         let operation = text(req, "operation", 32)?;
         let session = text(req, "session", 95)?;
@@ -590,6 +656,9 @@ impl Controller {
             }
             self.proposals.remove(&ticket);
             return Ok(ok());
+        }
+        if operation == "delete" {
+            return self.delete(&ticket, &session, &author, lt);
         }
         if operation != "commit" {
             return err(400, "Unknown operation");

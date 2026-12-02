@@ -158,6 +158,7 @@ fn scoped(req: &mut Message, root: &str, session: &str, remote: bool) -> Result<
     if ![
         "lock",
         "commit",
+        "delete",
         "conclude",
         "heartbeat",
         "release",
@@ -195,6 +196,7 @@ fn remote(
     if ![
         "lock",
         "commit",
+        "delete",
         "conclude",
         "heartbeat",
         "release",
